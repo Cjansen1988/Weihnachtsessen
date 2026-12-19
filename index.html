@@ -26,8 +26,16 @@ h1{font-family:var(--display);font-weight:700;font-size:clamp(28px,5vw,40px);lin
 .eyebrow{text-transform:uppercase;letter-spacing:.08em;font-size:11px;font-weight:600;color:var(--pine)}
 
 .households{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:24px}
-.hh{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
-.hh b{font-weight:600}
+.hh{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;
+  text-align:left;cursor:pointer;width:100%;transition:border-color .15s}
+.hh:hover{border-color:var(--muted)}
+.hh.active{border-color:var(--accent);border-width:2px;padding:11px 13px}
+.hh b{font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.hh b small{font-weight:500;font-size:11px;color:var(--accent);text-transform:uppercase;letter-spacing:.06em}
+.listhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;margin:0 0 10px}
+.listhead h2{font-family:var(--display);font-size:20px;margin:0;font-weight:600}
+.listhead button{background:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer;color:var(--muted)}
+.listhead button:hover{border-color:var(--accent);color:var(--accent)}
 .hh .count{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;background:var(--done);width:0;transition:width .3s}
@@ -67,10 +75,10 @@ li.item select.unassigned{border-color:var(--accent);color:var(--accent)}
   <header>
     <span class="eyebrow">Heiligabend · Raclette</span>
     <h1>Weihnachtsraclette Einkaufsliste</h1>
-    <p class="sub">Eintragen, zuteilen, abhaken. Änderungen sehen alle sofort.</p>
+    <p class="sub">Eintragen, zuteilen, abhaken. Änderungen sehen alle sofort. Tippe auf euren Namen, um nur eure Einkaufsliste zu sehen.</p>
   </header>
 
-  <section class="households" id="households" aria-label="Fortschritt pro Haushalt"></section>
+  <section class="households" id="households" aria-label="Haushalt auswählen"></section>
 
   <form class="add" id="addForm" autocomplete="off">
     <input id="newName" placeholder="Was fehlt noch? z. B. Raclettekäse" required maxlength="80">
@@ -79,6 +87,10 @@ li.item select.unassigned{border-color:var(--accent);color:var(--accent)}
     <button class="primary" id="addBtn" type="submit">Hinzufügen</button>
   </form>
 
+  <div class="listhead">
+    <h2 id="listTitle">Alles</h2>
+    <button type="button" id="clearFilter" hidden>Alle anzeigen</button>
+  </div>
   <p class="status" id="status">Liste wird geladen …</p>
   <ul class="items" id="items"></ul>
 
@@ -115,27 +127,61 @@ const firebaseConfig = {
 
   let items = [], col = null;
 
+  // Filter: null = alle, "" = noch offen, sonst Haushalt. Wird pro Gerät gemerkt.
+  let filter = null;
+  try { const f = localStorage.getItem("raclette-filter"); if (f !== null) filter = JSON.parse(f); } catch (e) {}
+  if (filter !== null && filter !== OPEN && !HOUSEHOLDS.includes(filter)) filter = null;
+
+  function setFilter(f) {
+    filter = (filter === f) ? null : f;
+    try { localStorage.setItem("raclette-filter", JSON.stringify(filter)); } catch (e) {}
+    if (filter !== null && filter !== OPEN) $("newWho").value = filter;
+    render();
+  }
+  $("clearFilter").addEventListener("click", () => setFilter(filter));
+
   function whoOptions(sel) {
     return `<option value=""${sel===OPEN?" selected":""}>— noch offen —</option>` +
       HOUSEHOLDS.map(h => `<option value="${esc(h)}"${sel===h?" selected":""}>${esc(h)}</option>`).join("");
   }
-  $("newWho").innerHTML = whoOptions(OPEN);
+  $("newWho").innerHTML = whoOptions(filter && HOUSEHOLDS.includes(filter) ? filter : OPEN);
 
   function renderHouseholds() {
-    $("households").innerHTML = [...HOUSEHOLDS, OPEN].map(h => {
+    const box = $("households");
+    box.innerHTML = [...HOUSEHOLDS, OPEN].map((h, idx) => {
       const mine = items.filter(i => (i.who || OPEN) === h);
       const done = mine.filter(i => i.done).length;
       const pct = mine.length ? Math.round(done / mine.length * 100) : 0;
-      return `<div class="hh${h===OPEN?" open":""}"><b>${esc(h===OPEN?"Noch niemand zugeteilt":h)}</b>
+      const active = filter === h;
+      return `<button type="button" class="hh${h===OPEN?" open":""}${active?" active":""}" data-idx="${idx}" aria-pressed="${active}">
+        <b>${esc(h===OPEN?"Noch niemand zugeteilt":h)}${active?"<small>Meine Liste</small>":""}</b>
         <span class="count">${done} von ${mine.length} besorgt</span>
-        <div class="bar"><i style="width:${pct}%"></i></div></div>`;
+        <div class="bar"><i style="width:${pct}%"></i></div></button>`;
     }).join("");
+    box.querySelectorAll(".hh").forEach(btn => btn.addEventListener("click", () => {
+      const idx = +btn.dataset.idx; setFilter(idx < HOUSEHOLDS.length ? HOUSEHOLDS[idx] : OPEN);
+    }));
+  }
+
+  function renderListHead(visible) {
+    const open = visible.filter(i => !i.done).length;
+    const title = filter === null ? "Alles" : filter === OPEN ? "Noch nicht verteilt" : "Einkaufsliste " + filter;
+    $("listTitle").textContent = title;
+    $("clearFilter").hidden = filter === null;
+    if (filter !== null) {
+      setStatus(visible.length === 0 ? "Hier steht noch nichts." : open === 0 ? "Alles besorgt – ihr seid fertig!" : `Noch ${open} ${open === 1 ? "Sache" : "Sachen"} zu besorgen`);
+    }
   }
 
   function renderItems() {
     const ul = $("items");
-    if (!items.length) { ul.innerHTML = `<li class="empty">Noch nichts auf der Liste. Oben das erste Teil eintragen.</li>`; return; }
-    const sorted = [...items].sort((a, b) => (a.done - b.done) || ((a.createdAt||0) - (b.createdAt||0)));
+    const visible = filter === null ? items : items.filter(i => (i.who || OPEN) === filter);
+    renderListHead(visible);
+    if (!visible.length) {
+      ul.innerHTML = `<li class="empty">${items.length ? "Für diese Auswahl steht nichts auf der Liste." : "Noch nichts auf der Liste. Oben das erste Teil eintragen."}</li>`;
+      return;
+    }
+    const sorted = [...visible].sort((a, b) => (a.done - b.done) || ((a.createdAt||0) - (b.createdAt||0)));
     const seen = new Set();
     sorted.forEach((it, idx) => {
       seen.add(it.id);
